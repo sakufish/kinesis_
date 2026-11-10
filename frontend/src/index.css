@@ -2,9 +2,16 @@ body {
   margin: 0;
 }
 
-video {
+video,
+.pose-overlay {
   display: block;
   width: 100%;
   height: 100dvh;
   object-fit: contain;
+}
+
+.pose-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
