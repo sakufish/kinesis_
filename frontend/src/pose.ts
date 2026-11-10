@@ -12,13 +12,12 @@ import threadedWasmUrl from '@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-was
 
 const connections = getAdjacentPairs(SupportedModels.MoveNet)
 
-// Each triplet is the keypoint before, at, and after the joint.
-const angleJoints = [
-  [5, 7, 9], // Left elbow
-  [6, 8, 10], // Right elbow
-  [11, 13, 15], // Left knee
-  [12, 14, 16], // Right knee
-]
+export const angleJoints = [
+  { name: 'Left elbow', points: [5, 7, 9] },
+  { name: 'Right elbow', points: [6, 8, 10] },
+  { name: 'Left knee', points: [11, 13, 15] },
+  { name: 'Right knee', points: [12, 14, 16] },
+] as const
 
 let backendReady: Promise<boolean> | undefined
 
@@ -45,15 +44,17 @@ export async function createPoseDetector() {
   })
 }
 
-export function drawPose(ctx: CanvasRenderingContext2D, keypoints: Keypoint[]) {
-  const { width, height } = ctx.canvas
-  ctx.clearRect(0, 0, width, height)
+type Point = { x: number; y: number }
+export type PosePoints = readonly (Point | null)[]
 
-  const points = keypoints.map((point) => ((point.score ?? 0) >= 0.3 ? point : null))
-  const jointRadius = Math.max(2, Math.min(width, height) * 0.007)
+export function getMirroredPose(keypoints: Keypoint[], width: number): PosePoints {
+  return keypoints.map(({ x, y, score }) => ((score ?? 0) >= 0.3 ? { x: width - x, y } : null))
+}
 
-  ctx.strokeStyle = '#00ff88'
-  ctx.lineWidth = jointRadius * 0.65
+function drawSkeleton(ctx: CanvasRenderingContext2D, points: PosePoints, radius: number, color: string) {
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+  ctx.strokeStyle = color
+  ctx.lineWidth = radius * 0.65
   ctx.beginPath()
   for (const [start, end] of connections) {
     const a = points[start]
@@ -65,36 +66,76 @@ export function drawPose(ctx: CanvasRenderingContext2D, keypoints: Keypoint[]) {
   }
   ctx.stroke()
 
-  ctx.fillStyle = '#00ff88'
+  ctx.fillStyle = color
   ctx.beginPath()
   for (const point of points) {
     if (!point) continue
 
-    ctx.moveTo(point.x + jointRadius, point.y)
-    ctx.arc(point.x, point.y, jointRadius, 0, 2 * Math.PI)
+    ctx.moveTo(point.x + radius, point.y)
+    ctx.arc(point.x, point.y, radius, 0, 2 * Math.PI)
   }
   ctx.fill()
+}
 
-  ctx.font = `${jointRadius * 5}px sans-serif`
+function fitSkeleton(points: PosePoints, width: number, height: number) {
+  const visible = points.filter((point) => point !== null)
+  if (visible.length === 0) return []
+
+  const xs = visible.map((point) => point.x)
+  const ys = visible.map((point) => point.y)
+  const left = Math.min(...xs)
+  const right = Math.max(...xs)
+  const top = Math.min(...ys)
+  const bottom = Math.max(...ys)
+  const centerX = (left + right) / 2
+  const centerY = (top + bottom) / 2
+  const scale = Math.min((width - 28) / Math.max(1, right - left), (height - 28) / Math.max(1, bottom - top))
+
+  return points.map((point) => point && {
+    x: width / 2 + (point.x - centerX) * scale,
+    y: height / 2 + (point.y - centerY) * scale,
+  })
+}
+
+export function drawSkeletonPreview(ctx: CanvasRenderingContext2D, points: PosePoints) {
+  const { width, height } = ctx.canvas
+  drawSkeleton(ctx, fitSkeleton(points, width, height), 3, '#222')
+}
+
+export function drawPose(ctx: CanvasRenderingContext2D, points: PosePoints) {
+  const { width, height } = ctx.canvas
+  const displayScale = Math.min(ctx.canvas.clientWidth / width, ctx.canvas.clientHeight / height) || 1
+  const radius = Math.max(2 / displayScale, Math.min(width, height) * 0.007)
+  const labelSize = Math.max(12 / displayScale, radius * 5)
+
+  drawSkeleton(ctx, points, radius, '#00ff88')
+
+  ctx.font = `${labelSize}px sans-serif`
   ctx.textBaseline = 'bottom'
   ctx.lineJoin = 'round'
   ctx.strokeStyle = '#000'
+  ctx.lineWidth = Math.max(2, radius * 0.65)
   ctx.fillStyle = '#fff'
-  for (const [start, vertex, end] of angleJoints) {
+
+  return angleJoints.map(({ points: [start, vertex, end] }) => {
     const a = points[start]
     const joint = points[vertex]
     const b = points[end]
-    if (!a || !joint || !b) continue
+    if (!a || !joint || !b) return null
 
     const ax = a.x - joint.x
     const ay = a.y - joint.y
     const bx = b.x - joint.x
     const by = b.y - joint.y
+    if ((ax === 0 && ay === 0) || (bx === 0 && by === 0)) return null
+
     const radians = Math.atan2(Math.abs(ax * by - ay * bx), ax * bx + ay * by)
-    const label = `${Math.round(radians * 180 / Math.PI)}°`
-    const x = joint.x + jointRadius * 2
-    const y = joint.y - jointRadius
+    const angle = Math.round(radians * 180 / Math.PI)
+    const label = `${angle}°`
+    const x = joint.x + radius * 2
+    const y = joint.y - radius
     ctx.strokeText(label, x, y)
     ctx.fillText(label, x, y)
-  }
+    return angle
+  })
 }

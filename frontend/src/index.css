@@ -1,17 +1,90 @@
 body {
-  margin: 0;
+  margin: 8px;
+  font: 14px Arial, sans-serif;
 }
 
-video,
-.pose-overlay {
-  display: block;
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  align-items: start;
+  gap: 8px;
+}
+
+.camera {
+  position: relative;
+  height: calc(100dvh - 16px);
+  min-height: 240px;
+  background: #111;
+}
+
+.camera video, .pose-overlay {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
   object-fit: contain;
 }
 
 .pose-overlay {
-  position: absolute;
-  inset: 0;
   pointer-events: none;
+}
+
+.camera video {
+  transform: scaleX(-1);
+}
+
+.panels {
+  display: grid;
+  gap: 8px;
+}
+
+.panel {
+  border: 1px solid #aaa;
+  padding: 8px;
+}
+
+.panel h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.panel dl {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+
+.panel dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.panel dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.skeleton {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.replay-controls {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+@media (max-width: 640px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .camera {
+    height: auto;
+    min-height: 0;
+    aspect-ratio: 4 / 3;
+  }
 }
