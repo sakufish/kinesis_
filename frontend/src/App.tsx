@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PoseDetector } from '@tensorflow-models/pose-detection'
 import { angleJoints, createPoseDetector, drawPose, drawSkeletonPreview, getMirroredPose, type PosePoints } from './pose'
+import {useSensors} from './hooks/use_sensor'
+import SensorPanel from './components/sensor_panel'
 
 type RecordedFrame = { elapsed: number; points: PosePoints }
 type Recording = { startedAt: number; frames: RecordedFrame[] }
 
 function App() {
+  const sensors = useSensors()
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const skeletonRef = useRef<HTMLCanvasElement>(null)
@@ -208,6 +211,7 @@ function App() {
             </button>
           </div>
         </section>
+        <SensorPanel sensors={sensors} />
       </aside>
     </main>
   )
