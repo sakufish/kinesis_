@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { connect_sensors } from '../bluetooth/sensor'
-import type { Vitals } from '../bluetooth/sensor'
+import type { Motion, Vitals } from '../bluetooth/sensor'
 
 export type SensorStatus = 'disconnected' | 'connecting' | 'connected'
 export type Sensors = ReturnType<typeof useSensors>
 
 export function useSensors() {
   const deviceRef = useRef<BluetoothDevice | null>(null)
+  const motionRef = useRef<Motion | null>(null)
   const [status, setStatus] = useState<SensorStatus>('disconnected')
-  const [vitals, setVitals] = useState<Vitals | null>(null) // ~1 Hz, fine as state
+  const [vitals, setVitals] = useState<Vitals | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const connect = useCallback(async () => {
@@ -19,16 +20,17 @@ export function useSensors() {
     setError(null)
     setStatus('connecting')
     try {
-      const device = await connect_sensors(setVitals)
+      const device = await connect_sensors(setVitals, (m) => { motionRef.current = m })
       deviceRef.current = device
       device.addEventListener('gattserverdisconnected', () => {
+        motionRef.current = null
         setVitals(null)
         setStatus('disconnected')
       })
       setStatus('connected')
     } catch (e) {
       setStatus('disconnected')
-      // Closing the device picker throws NotFoundError; that isn't a real error
+      
       if (!(e instanceof DOMException && e.name === 'NotFoundError')) {
         setError(e instanceof Error ? e.message : String(e))
       }
@@ -39,5 +41,5 @@ export function useSensors() {
 
   useEffect(() => () => { deviceRef.current?.gatt?.disconnect() }, [])
 
-  return { status, vitals, error, connect, disconnect }
+  return { status, vitals, error, motionRef, connect, disconnect }
 }
