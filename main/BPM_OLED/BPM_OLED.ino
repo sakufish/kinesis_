@@ -1,4 +1,5 @@
 #include <Wire.h>
+#include <ArduinoBLE.h>
 #include "MAX30105.h"
 #include "heartRate.h"
 #include "display.h"
@@ -13,7 +14,10 @@ long lastBeat = 0;
 float beatPerMin = 0;
 int beatAvg = 0;
 
-unsigned long lastDisplay = 0, lastSerial = 0;
+BLEService svc("19B10000-E8F2-537E-4F6C-D104768A1214");
+BLECharacteristic vitals_char("19B10000-E8F2-537E-4F6C-D104768A1214", BLERead|BLENotify, 4);
+
+unsigned long lastDisplay = 0, lastSerial = 0, lastvital = 0; 
 
 void setup(){
   Serial.begin(115200);
@@ -22,7 +26,7 @@ void setup(){
   Wire.setClock(400000);
 
   if (!displayBegin()) Serial.println("OLED not found (check wiring / address 0x3C vs 0x3D)");
-  showMessage("Starting...");
+  showMessage("Starting");
   if (!particleSensor.begin(Wire, I2C_SPEED_FAST)) {
     Serial.println("MAX30102 N/A");
     showMessage("max30102", "not found");
@@ -31,6 +35,17 @@ void setup(){
   particleSensor.setup();
   particleSensor.setPulseAmplitudeRed(0x0A);
   particleSensor.setPulseAmplitudeGreen(0);
+
+  if (!BLE.begin()){
+    Serial.println("bluetooth not starting");
+    showMessage("Connet error");
+    while(1);
+  }
+  BLE.setlocalName("Tracker");
+  BLE.setAdvertisedService(svc);
+  svc.addCharacteristic(vitals_char);
+  BLE.addService(svc);
+  BLE.advertise();
 }
 
 void loop(){
@@ -56,10 +71,19 @@ void loop(){
       beatAvg = sum/ratefill;
     }
   }
+
+  bool connect = BLE.connected();
+  bool bpm_valid = finger && ratefill >= 3;
   unsigned long now = millis();
 
+  if (connect && now -lastvital >= 100){
+    lastvital = now;
+    uint8_t v[4] = {(uint8_t)(bpm_valid ? beatAvg :0),0,(uint8_t)bpm_valid,0};
+    vitals_char.writeValue(v,4);
+  }
+
   if(now - lastDisplay >= 500){
-    now = lastDisplay;
-    drawBPM(finger, ratefill >= 3, beatAvg);
+    lastDisplay = now;
+    drawBPM(finger, ratefill >= 3, beatAvg, connect);
   }
 }

@@ -26,7 +26,7 @@ void showMessage(const char* line1, const char* line2) {
   oled.display();
 }
 
-void drawBPM(bool finger, bool bpmValid, int bpm){
+void drawBPM(bool finger, bool bpmValid, int bpm, bool connect){
   if (!oledOk) return;
   oled.clearDisplay();
   oled.setTextColor(SSD1306_WHITE);
@@ -34,6 +34,8 @@ void drawBPM(bool finger, bool bpmValid, int bpm){
   oled.setTextSize(1);
   oled.setCursor(0, 0);
   oled.print("BPM");
+  oled.setCursor(86,0);
+  oled.print(connect ? "BLE: on" : "BLE: --");
 
   if (!finger) {
     oled.setTextSize(2);
