@@ -1,4 +1,5 @@
-import { formTips, repStrengths, repTips, techniqueTips, type CoachingTip } from '../exercise/coaching'
+import { useEffect } from 'react'
+import { formTip, repStrengths, repTips, techniqueTips, type CoachingTip } from '../exercise/coaching'
 import type { ExerciseConfig } from '../exercise/engine'
 import type { Arm, SetResult } from '../exercise/workout'
 import { useExercise, type SubscribePose } from '../hooks/use_exercise'
@@ -15,6 +16,7 @@ type Props = {
   stepId: number
   target: number
   onComplete: (result: SetResult) => void
+  registerStop: (stop: () => void) => () => void
 }
 
 function CoachingPanel({ live, tips, strengths, technique }: {
@@ -39,9 +41,10 @@ function CoachingPanel({ live, tips, strengths, technique }: {
   )
 }
 
-export default function ExercisePanel({ onArmChange, ...props }: Props) {
+export default function ExercisePanel({ onArmChange, registerStop, ...props }: Props) {
   const { exercise, arm, stream, sensors, target } = props
   const { phase, secondsLeft, practiceReps, practiceTarget, problem, reps, counts, liveIssue, inputsReady, calibrate, finish } = useExercise(props)
+  useEffect(() => registerStop(() => { void finish(true) }), [finish, registerStop])
   const last = reps.at(-1)
   const tips = last ? repTips(last, exercise.id) : []
   const strengths = last ? repStrengths(last, exercise.id) : []
@@ -52,7 +55,7 @@ export default function ExercisePanel({ onArmChange, ...props }: Props) {
 
   return (
     <section className="panel session-panel" aria-labelledby="exercise-heading">
-      <h2 id="exercise-heading">{exercise.name} · {target} {target === 1 ? 'rep' : 'reps'}</h2>
+      <h2 id="exercise-heading">{exercise.name}<span> · {target} {target === 1 ? 'rep' : 'reps'}</span></h2>
 
       {phase === 'waiting' && <p role="status">{sensors.status !== 'connected'
         ? 'Connect the wrist sensor to continue.' : !stream ? 'Waiting for the webcam and MoveNet.' : 'Getting ready…'}</p>}
@@ -65,7 +68,7 @@ export default function ExercisePanel({ onArmChange, ...props }: Props) {
       )}
       {phase === 'hold' && (
         <div className="session-stage">
-          <div role="status"><h3>Calibrating both inputs</h3><p>Hold your arm still at the starting position.</p></div>
+          <div role="status"><h3>Calibrating both inputs</h3><p>Hold still at the starting position.</p></div>
           <WorkoutCountdown seconds={secondsLeft} label="Hold for" />
         </div>
       )}
@@ -95,11 +98,13 @@ export default function ExercisePanel({ onArmChange, ...props }: Props) {
 
       {showReps && (
         <div className="set-progress">
-          <label>{phase === 'tracking' && <span className="set-go">Go</span>} <strong>{reps.length} / {target} reps</strong>
-            <progress value={reps.length} max={target} />
+          <label className="rep-meter">
+            {phase === 'tracking' && <span className="set-go">Go</span>}
+            <span className="rep-tally"><strong>{reps.length}</strong> / {target} reps</span>
+            <progress aria-label="Scored reps" value={reps.length} max={target} />
           </label>
           {last && <p className="set-score"><strong>Last rep {last.score}/100</strong> · Wrist {last.sensor.score} · MoveNet {last.camera.score}</p>}
-          {phase !== 'interrupted' && <CoachingPanel live={phase === 'tracking' && liveIssue ? formTips[liveIssue] : undefined}
+          {phase !== 'interrupted' && <CoachingPanel live={phase === 'tracking' && liveIssue ? formTip(liveIssue, exercise.id) : undefined}
             tips={tips} strengths={strengths} technique={techniqueTips[exercise.id]} />}
           {phase === 'tracking' && <p className="set-inputs">Detected by wrist {counts.sensor} · MoveNet {counts.camera}</p>}
         </div>

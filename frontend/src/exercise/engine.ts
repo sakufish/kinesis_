@@ -1,4 +1,6 @@
 export type FormIssue = 'elbow-drift' | 'torso-lean' | 'elbow-bend'
+export type ExerciseId = 'arm-rainbow' | 'bicep-curl' | 'squat'
+export type SensorAxis = 'pitch' | 'roll'
 
 export interface Sample {
   t: number
@@ -7,11 +9,12 @@ export interface Sample {
 }
 
 export interface ExerciseConfig {
-  id: string
+  id: ExerciseId
   name: string
-  axis: 'pitch' | 'roll'
+  axis: SensorAxis | 'auto'
   targetReps: number
   minRomDeg: number
+  cameraMinRomDeg?: number
   cameraCue: string
   calibrationCue: string
 }
@@ -93,7 +96,7 @@ export function calibrateRest(samples: Sample[], restWobbleDeg = REST_WOBBLE_DEG
 export function analyzeCalibration(
   rest: number,
   repSamples: Sample[],
-  cfg: ExerciseConfig,
+  minRomDeg: number,
 ): CalibrationResult {
   if (repSamples.length < 10) return fail('Not enough movement data. Try the calibration again.')
 
@@ -104,14 +107,14 @@ export function analyzeCalibration(
     const d = p.angle - rest
     if (Math.abs(d) > Math.abs(biggest)) biggest = d
   }
-  if (Math.abs(biggest) < cfg.minRomDeg) {
-    return fail(`Movement was too small (under ${cfg.minRomDeg}°). Try bigger, smoother reps.`)
+  if (Math.abs(biggest) < minRomDeg) {
+    return fail(`Movement was too small (under ${minRomDeg}°). Try bigger, smoother reps.`)
   }
   const sign: 1 | -1 = biggest >= 0 ? 1 : -1
   const v = s.map((p) => ({ t: p.t, v: sign * (p.angle - rest) }))
   const maxV = Math.max(...v.map((x) => x.v))
 
-  const floor = Math.max(cfg.minRomDeg, 0.5 * maxV)
+  const floor = Math.max(minRomDeg, 0.5 * maxV)
   let peaks: number[] = []
   for (let i = 0; i < v.length; i++) {
     if (v[i].v < floor) continue

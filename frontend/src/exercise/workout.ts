@@ -1,13 +1,13 @@
 import type { PosePoints } from '../pose'
-import { RepTracker, type CalibrationCycle, type FormIssue, type Profile, type Rep, type Sample } from './engine'
+import { median, RepTracker, type CalibrationCycle, type ExerciseId, type FormIssue, type Profile, type Rep, type Sample } from './engine'
 
 export type Arm = 'left' | 'right'
 export type Source = 'sensor' | 'camera'
-export type StepType = { kind: 'exercise'; exerciseId: string } | { kind: 'rest' }
+export type StepType = { kind: 'exercise'; exerciseId: ExerciseId } | { kind: 'rest' }
 export type WorkoutStep = StepType & { id: number; amount: string }
 export type PoseFrame = { t: number; points: PosePoints }
-export type CameraForm = { upperArmTilt: number; torsoTilt: number; elbowBend: number }
-export type CameraSample = Sample & CameraForm
+export type CameraForm = { torsoTilt: number; torsoTolerance: number; upperArmTilt: number; elbowBendLimit: number }
+export type CameraSample = Sample & { torsoTilt: number; upperArmTilt?: number; elbowBend?: number }
 export type LiveIssue = FormIssue | 'out-of-frame'
 
 export type ScoredRep = {
@@ -21,41 +21,80 @@ export type ScoredRep = {
 export type SetRecording = { video: Blob | null; startedAt: number; frames: PoseFrame[] }
 export type SetResult = {
   stepId: number
-  exerciseId: string
+  exerciseId: ExerciseId
   name: string
   target: number
   reps: ScoredRep[]
   recording: SetRecording | null
 }
 
-const joints = { left: [5, 7, 9, 11], right: [6, 8, 10, 12] } as const
+export type WorkoutResult = { sets: SetResult[]; stoppedAtBpm: number | null }
+
+type Point = NonNullable<PosePoints[number]>
+const vector = (from: Point, to: Point) => ({ x: to.x - from.x, y: to.y - from.y })
+const validVector = ({ x, y }: Point) => Math.hypot(x, y) >= 1
+const direction = ({ x, y }: Point) => Math.atan2(x, y) * 180 / Math.PI
 const angleDifference = (angle: number, reference: number) => Math.abs((((angle - reference) % 360 + 540) % 360) - 180)
 
-export function measurePose({ t, points }: PoseFrame, exerciseId: string, arm: Arm): CameraSample | null {
-  const [shoulder, elbow, wrist, hip] = joints[arm].map((index) => points[index])
-  if (!shoulder || !elbow || !wrist || !hip) return null
-
-  const upper = { x: elbow.x - shoulder.x, y: elbow.y - shoulder.y }
-  const forearm = { x: wrist.x - elbow.x, y: wrist.y - elbow.y }
-  const trunk = { x: hip.x - shoulder.x, y: hip.y - shoulder.y }
-  const reach = { x: wrist.x - shoulder.x, y: wrist.y - shoulder.y }
-  const degrees = 180 / Math.PI
-  const direction = ({ x, y }: { x: number; y: number }) => Math.atan2(x, y) * degrees
-  if ([trunk, upper, forearm].some(({ x, y }) => Math.hypot(x, y) < 1)) return null
-  if (exerciseId !== 'bicep-curl' && Math.hypot(reach.x, reach.y) < 1) return null
-
+export function measurePose({ t, points }: PoseFrame, exerciseId: ExerciseId, arm: Arm): CameraSample | null {
+  const side = arm === 'left' ? 0 : 1
+  const shoulder = points[5 + side]
+  const hip = points[11 + side]
+  if (!shoulder || !hip) return null
+  const trunk = vector(shoulder, hip)
+  if (!validVector(trunk)) return null
   const torsoTilt = direction(trunk)
+
+  if (exerciseId === 'squat') {
+    const knee = points[13 + side]
+    const ankle = points[15 + side]
+    if (!knee || !ankle) return null
+    const thigh = vector(hip, knee)
+    const shin = vector(knee, ankle)
+    if (!validVector(thigh) || !validVector(shin)) return null
+    return { t, angle: angleDifference(direction(thigh), direction(shin)), torsoTilt }
+  }
+
+  const elbow = points[7 + side]
+  const wrist = points[9 + side]
+  if (!elbow || !wrist) return null
+  const upper = vector(shoulder, elbow)
+  const forearm = vector(elbow, wrist)
+  const reach = vector(shoulder, wrist)
+  if (!validVector(upper) || !validVector(forearm) || (exerciseId === 'arm-rainbow' && !validVector(reach))) return null
   const upperArmTilt = direction(upper) - torsoTilt
   const elbowBend = angleDifference(direction(upper), direction(forearm))
   return { t, angle: exerciseId === 'bicep-curl' ? elbowBend : Math.abs(direction(reach)), upperArmTilt, torsoTilt, elbowBend }
 }
 
-export function cameraFormIssues(sample: CameraSample, baseline: CameraForm, exerciseId: string): FormIssue[] {
+function upperPracticeRange(values: number[]) {
+  values.sort((a, b) => a - b)
+  return values[Math.floor((values.length - 1) * 0.9)] ?? 0
+}
+
+export function calibrateCameraForm(
+  exerciseId: ExerciseId, rest: CameraSample[], practice: CameraSample[], cycles: CalibrationCycle[],
+): CameraForm {
+  const torsoTilt = median(rest.map((sample) => sample.torsoTilt))
+  const matched = practice.filter((sample) => cycles.some(({ startT, endT }) => sample.t >= startT && sample.t <= endT))
+  // A squat naturally tilts the torso, and a rainbow can retain a bend the whole time.
+  // Compare against the demonstrated movement, with room for pose-estimation noise.
+  const torsoTolerance = exerciseId === 'squat'
+    ? Math.max(28, upperPracticeRange(matched.map((sample) => angleDifference(sample.torsoTilt, torsoTilt))) + 17)
+    : 16
+  const elbowBendLimit = exerciseId === 'arm-rainbow'
+    ? Math.max(35, upperPracticeRange([...rest, ...matched].map((sample) => sample.elbowBend ?? 0)) + 20)
+    : Infinity
+  return { torsoTilt, torsoTolerance, elbowBendLimit, upperArmTilt: median(rest.map((sample) => sample.upperArmTilt ?? 0)) }
+}
+
+export function cameraFormIssues(sample: CameraSample, baseline: CameraForm, exerciseId: ExerciseId): FormIssue[] {
   const issues: FormIssue[] = []
-  if (angleDifference(sample.torsoTilt, baseline.torsoTilt) > 16) issues.push('torso-lean')
-  if (exerciseId === 'bicep-curl') {
-    if (angleDifference(sample.upperArmTilt, baseline.upperArmTilt) > 17) issues.push('elbow-drift')
-  } else if (sample.elbowBend > Math.max(26, baseline.elbowBend + 15)) {
+  if (angleDifference(sample.torsoTilt, baseline.torsoTilt) > baseline.torsoTolerance) issues.push('torso-lean')
+  if (exerciseId === 'bicep-curl' && sample.upperArmTilt !== undefined && angleDifference(sample.upperArmTilt, baseline.upperArmTilt) > 17) {
+    issues.push('elbow-drift')
+  }
+  if (exerciseId === 'arm-rainbow' && (sample.elbowBend ?? 0) > baseline.elbowBendLimit) {
     issues.push('elbow-bend')
   }
   return issues

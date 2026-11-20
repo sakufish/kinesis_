@@ -1,13 +1,17 @@
 import { useState } from 'react'
-import type { ScoredRep, SetResult } from '../exercise/workout'
+import type { ScoredRep, SetResult, WorkoutResult } from '../exercise/workout'
 import { repStrengths, repTips } from '../exercise/coaching'
 import RepReplay from './rep_replay'
+import HeartRateAlert from './heart_rate_alert'
+import wordmark from '../assets/kinesis/KinesisText.png'
+import homeIcon from '../assets/kinesis/home.png'
 
 function scoreText(total: number, count: number) {
   return count ? `${Math.round(total / count * 10) / 10}/100` : 'No scored reps'
 }
 
-export default function WorkoutResults({ sets, onEdit }: { sets: SetResult[]; onEdit: () => void }) {
+export default function WorkoutResults({ result, onEdit }: { result: WorkoutResult; onEdit: () => void }) {
+  const { sets, stoppedAtBpm } = result
   const [replay, setReplay] = useState<{ set: SetResult; rep: ScoredRep; number: number } | null>(null)
   const exercises = new Map<string, { name: string; sum: number; reps: number; sets: number }>()
   const breakdown = sets.map((set) => {
@@ -20,13 +24,26 @@ export default function WorkoutResults({ sets, onEdit }: { sets: SetResult[]; on
     const canReplay = !!set.recording && (set.recording.video !== null || set.recording.frames.length > 0)
     return { set, canReplay, number: entry.sets, score: scoreText(sum, set.reps.length) }
   })
+  const overall = [...exercises.values()].reduce((total, exercise) => ({
+    sum: total.sum + exercise.sum,
+    reps: total.reps + exercise.reps,
+  }), { sum: 0, reps: 0 })
 
   return (
     <main className="workout-results">
-      <header className="workout-overview-header">
-        <h1>Workout results</h1>
-        <button type="button" onClick={onEdit}>Back to plan</button>
+      <header className="workout-masthead">
+        <div><img className="wordmark" src={wordmark} alt="Kinesis" /><h1>Workout results</h1></div>
+        <button className="back-button" type="button" onClick={onEdit}><img src={homeIcon} alt="" />Back to plan</button>
       </header>
+      {stoppedAtBpm !== null && <HeartRateAlert bpm={stoppedAtBpm} />}
+      <section className="panel overall-results" aria-labelledby="overall-score-heading">
+        <div>
+          <h2 id="overall-score-heading">Overall workout score</h2>
+          <p className="overall-score" data-empty={overall.reps === 0 || undefined}>{scoreText(overall.sum, overall.reps)}</p>
+          {overall.reps > 0 && <p>Average across {overall.reps} scored {overall.reps === 1 ? 'rep' : 'reps'}</p>}
+        </div>
+        <p className="instructor-note">Keep this screen open so your instructor can review your results.</p>
+      </section>
       <section className="panel exercise-totals" aria-labelledby="exercise-totals-heading">
         <h2 id="exercise-totals-heading">Overall by exercise</h2>
         <dl>

@@ -21,4 +21,14 @@ export const EXERCISES: ExerciseConfig[] = [
     cameraCue: 'Turn sideways with the sensor arm facing the camera. Keep your shoulder, elbow, wrist and hip in view.',
     calibrationCue: 'Curl up smoothly. Lower your arm to the starting position and pause briefly after each rep.',
   },
+  {
+    id: 'squat',
+    name: 'Squat',
+    axis: 'auto',
+    targetReps: 10,
+    minRomDeg: 12,
+    cameraMinRomDeg: 22,
+    cameraCue: 'Stand side-on so the camera sees your shoulder, hip, knee and ankle. Rest the wrist wearing the sensor flat against your outer thigh.',
+    calibrationCue: 'Keep the sensor against your thigh. Squat to a comfortable depth, then stand up and pause between reps.',
+  },
 ]

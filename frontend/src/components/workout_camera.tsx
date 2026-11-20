@@ -12,6 +12,7 @@ export default function WorkoutCamera({ onFrame, onStream }: Props) {
   const readouts = useRef<(HTMLOutputElement | null)[]>([])
   const [retry, setRetry] = useState(0)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [showOverlay, setShowOverlay] = useState(true)
 
   useEffect(() => {
     const video = videoRef.current
@@ -125,10 +126,15 @@ export default function WorkoutCamera({ onFrame, onStream }: Props) {
   return (
     <>
       <section className="panel camera-panel" aria-labelledby="camera-heading">
-        <h2 id="camera-heading">Webcam</h2>
-        <div className="camera">
-          <video ref={videoRef} aria-label="Live webcam" autoPlay muted playsInline />
-          <canvas ref={canvasRef} className="pose-overlay" aria-hidden="true" />
+        <div className="camera-header">
+          <h2 id="camera-heading">Webcam</h2>
+          <label><input type="checkbox" checked={showOverlay} onChange={(event) => setShowOverlay(event.currentTarget.checked)} /> Show overlay</label>
+        </div>
+        <div className="camera-frame">
+          <div className="camera">
+            <video ref={videoRef} aria-label="Live webcam" autoPlay muted playsInline />
+            <canvas ref={canvasRef} className="pose-overlay" hidden={!showOverlay} aria-hidden="true" />
+          </div>
         </div>
         {status === 'loading' && <p role="status">Starting camera and MoveNet…</p>}
         {status === 'error' && (

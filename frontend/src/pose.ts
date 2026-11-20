@@ -99,7 +99,7 @@ function fitSkeleton(points: PosePoints, width: number, height: number) {
 
 export function drawSkeletonPreview(ctx: CanvasRenderingContext2D, points: PosePoints) {
   const { width, height } = ctx.canvas
-  drawSkeleton(ctx, fitSkeleton(points, width, height), 3, '#222')
+  drawSkeleton(ctx, fitSkeleton(points, width, height), 3, '#ff833a')
 }
 
 export function drawPose(ctx: CanvasRenderingContext2D, points: PosePoints) {
@@ -108,7 +108,7 @@ export function drawPose(ctx: CanvasRenderingContext2D, points: PosePoints) {
   const radius = Math.max(2 / displayScale, Math.min(width, height) * 0.007)
   const labelSize = Math.max(12 / displayScale, radius * 5)
 
-  drawSkeleton(ctx, points, radius, '#00ff88')
+  drawSkeleton(ctx, points, radius, '#ff833a')
 
   ctx.font = `${labelSize}px sans-serif`
   ctx.textBaseline = 'bottom'

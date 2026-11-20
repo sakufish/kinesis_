@@ -1,22 +1,34 @@
 import type { Dispatch, SetStateAction } from 'react'
 import { EXERCISES } from '../exercise/exercises'
 import type { StepType, WorkoutStep } from '../exercise/workout'
+import sideArt from '../assets/kinesis/left.png'
+import cornerArt from '../assets/kinesis/bottomRight.png'
+import runner from '../assets/kinesis/model.png'
+import wordmark from '../assets/kinesis/KinesisText.png'
+import soloIcon from '../assets/kinesis/SOLO.png'
+import soloHoverIcon from '../assets/kinesis/SOLO_hover.png'
+import homeIcon from '../assets/kinesis/home.png'
+import type { ExerciseId } from '../exercise/engine'
+
+const exerciseOrbits: Record<ExerciseId, string> = { 'arm-rainbow': 'orbit-rainbows', 'bicep-curl': 'orbit-curl', squat: 'orbit-squat' }
 
 function stepName(step: WorkoutStep) {
   return step.kind === 'rest' ? 'Rest' : EXERCISES.find((exercise) => exercise.id === step.exerciseId)?.name
 }
 
 export function WorkoutOverview({ steps, currentId, onEdit }: { steps: WorkoutStep[]; currentId: number; onEdit?: () => void }) {
+  const currentIndex = steps.findIndex((step) => step.id === currentId)
   return (
     <section className="panel workout-overview" aria-labelledby="workout-overview-heading">
       <div className="workout-overview-header">
         <h2 id="workout-overview-heading">Workout plan</h2>
-        {onEdit && <button type="button" onClick={onEdit}>Edit plan</button>}
+        {onEdit && <button className="back-button" type="button" onClick={onEdit}><img src={homeIcon} alt="" />Edit plan</button>}
       </div>
       <ol>
-        {steps.map((step) => (
-          <li key={step.id} aria-current={step.id === currentId ? 'step' : undefined}>
-            {`${stepName(step)} · ${Number(step.amount)} ${step.kind === 'rest' ? 'sec' : 'reps'}`}
+        {steps.map((step, index) => (
+          <li key={step.id} aria-current={step.id === currentId ? 'step' : undefined} data-done={index < currentIndex || undefined}>
+            <span>{stepName(step)}</span>
+            <span>{Number(step.amount)} {step.kind === 'rest' ? 'sec' : Number(step.amount) === 1 ? 'rep' : 'reps'}</span>
           </li>
         ))}
       </ol>
@@ -53,27 +65,44 @@ export default function WorkoutSetup({ steps, setSteps, onContinue }: SetupProps
 
   return (
     <main className="workout-setup">
-      <h1>Build your workout</h1>
+      <img className="setup-art setup-art-side" src={sideArt} alt="" />
+      <img className="setup-art setup-art-corner" src={cornerArt} alt="" />
+      <img className="setup-art setup-art-runner" src={runner} alt="" />
+      <header className="setup-hero">
+        <img className="wordmark" src={wordmark} alt="Kinesis" />
+        <h1>Build your <span>workout</span></h1>
+      </header>
       <form className="workout-builder" onSubmit={(event) => {
         event.preventDefault()
         if (hasExercise) onContinue()
       }}>
-        <section className="panel" aria-labelledby="workout-bank-heading">
-          <h2 id="workout-bank-heading">Add to your workout</h2>
+        <section className="workout-picker" aria-label="Exercises and rest">
           <div className="workout-bank">
-            {EXERCISES.map((exercise) => (
-              <button key={exercise.id} type="button" onClick={() => addStep({ kind: 'exercise', exerciseId: exercise.id }, exercise.targetReps)}>
-                <span aria-hidden="true">+</span> {exercise.name}
-              </button>
-            ))}
-            <button type="button" onClick={() => addStep({ kind: 'rest' }, 30)}>
-              <span aria-hidden="true">+</span> Rest
+            {EXERCISES.map((exercise) => {
+              return (
+                <button className={`orbit-option ${exerciseOrbits[exercise.id]}`} key={exercise.id} type="button"
+                  onClick={() => addStep({ kind: 'exercise', exerciseId: exercise.id }, exercise.targetReps)}>
+                  <span className="orbit-disc" aria-hidden="true">
+                    {exercise.id === 'bicep-curl' ? <span className="orbit-person"><img src={soloIcon} alt="" /><img src={soloHoverIcon} alt="" /></span>
+                      : <span className={exercise.id === 'squat' ? 'orbit-squat-mark' : 'orbit-arcs'} />}
+                    <span className="orbit-add">+</span>
+                  </span>
+                  <span className="orbit-label">{exercise.name}</span>
+                </button>
+              )
+            })}
+            <button className="orbit-option orbit-rest" type="button" onClick={() => addStep({ kind: 'rest' }, 30)}>
+              <span className="orbit-disc" aria-hidden="true"><span className="orbit-pause" /><span className="orbit-add">+</span></span>
+              <span className="orbit-label">Rest</span>
             </button>
           </div>
         </section>
 
-        <section className="panel" aria-labelledby="workout-order-heading">
-          <h2 id="workout-order-heading">Workout order</h2>
+        <section className="panel plan-editor" aria-labelledby="workout-order-heading">
+          <div className="workout-overview-header">
+            <h2 id="workout-order-heading">Workout order</h2>
+            <span className="plan-count" aria-live="polite">{steps.length} {steps.length === 1 ? 'step' : 'steps'}</span>
+          </div>
           {steps.length === 0 ? (
             <p className="workout-empty">Add an exercise to start building your workout.</p>
           ) : (
@@ -104,11 +133,10 @@ export default function WorkoutSetup({ steps, setSteps, onContinue }: SetupProps
               })}
             </ol>
           )}
+          <footer className="workout-builder-footer">
+            <button className="workout-continue" type="submit" disabled={!hasExercise}>Continue to workout</button>
+          </footer>
         </section>
-
-        <footer className="workout-builder-footer">
-          <button className="workout-continue" type="submit" disabled={!hasExercise}>Continue to workout</button>
-        </footer>
       </form>
     </main>
   )
