@@ -1,23 +1,23 @@
 import type { Dispatch, SetStateAction } from 'react'
 import { EXERCISES } from '../exercise/exercises'
-
-type StepType = { kind: 'exercise'; exerciseId: string } | { kind: 'rest' }
-export type WorkoutStep = StepType & { id: number; amount: string }
+import type { StepType, WorkoutStep } from '../exercise/workout'
 
 function stepName(step: WorkoutStep) {
   return step.kind === 'rest' ? 'Rest' : EXERCISES.find((exercise) => exercise.id === step.exerciseId)?.name
 }
 
-export function WorkoutOverview({ steps, onEdit }: { steps: WorkoutStep[]; onEdit: () => void }) {
+export function WorkoutOverview({ steps, currentId, onEdit }: { steps: WorkoutStep[]; currentId: number; onEdit?: () => void }) {
   return (
     <section className="panel workout-overview" aria-labelledby="workout-overview-heading">
       <div className="workout-overview-header">
         <h2 id="workout-overview-heading">Workout plan</h2>
-        <button type="button" onClick={onEdit}>Edit plan</button>
+        {onEdit && <button type="button" onClick={onEdit}>Edit plan</button>}
       </div>
       <ol>
         {steps.map((step) => (
-          <li key={step.id}>{stepName(step)} · {Number(step.amount)} {step.kind === 'rest' ? 'sec' : 'reps'}</li>
+          <li key={step.id} aria-current={step.id === currentId ? 'step' : undefined}>
+            {`${stepName(step)} · ${Number(step.amount)} ${step.kind === 'rest' ? 'sec' : 'reps'}`}
+          </li>
         ))}
       </ol>
     </section>

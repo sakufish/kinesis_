@@ -1,6 +1,7 @@
 export interface Sample {
   t: number
   angle: number
+  formGood?: boolean
 }
 
 export interface ExerciseConfig {
@@ -36,6 +37,7 @@ export interface Rep {
   flags: RepFlag[]
   score: number
   cue: string
+  formPct?: number
 }
 
 // ---- Tunable settings ----
@@ -78,14 +80,15 @@ export function buildProfile(
   restSamples: Sample[],
   repSamples: Sample[],
   cfg: ExerciseConfig,
+  restWobbleDeg = REST_WOBBLE_DEG,
 ): CalibrationResult {
   if (restSamples.length < 5) return fail('No sensor data while holding still. Is the sensor connected?')
   if (repSamples.length < 10) return fail('Not enough movement data. Try the calibration again.')
 
   const restAngles = restSamples.map((s) => s.angle)
   const rest = median(restAngles)
-  if (Math.max(...restAngles) - Math.min(...restAngles) > REST_WOBBLE_DEG) {
-    return fail('The wrist moved while holding still. Hold still and try again.')
+  if (Math.max(...restAngles) - Math.min(...restAngles) > restWobbleDeg) {
+    return fail('The starting position moved during calibration. Hold still and try again.')
   }
 
   const s = smooth(repSamples, SMOOTH_MS)
@@ -174,9 +177,19 @@ export class RepTracker {
   private startT = 0
   private peakP = 0
   private count = 0
+  private formSamples = 0
+  private goodFormSamples = 0
+  private needsRest = false
 
   constructor(profile: Profile) {
     this.profile = profile
+  }
+
+  interrupt() {
+    this.buf = []
+    this.moving = false
+    this.needsRest = true
+    this.progress = 0
   }
 
   push(raw: Sample): Rep | null {
@@ -188,15 +201,26 @@ export class RepTracker {
     this.progress = p
     const t = raw.t
 
+    if (this.needsRest) {
+      if (p <= END_FRAC) this.needsRest = false
+      return null
+    }
+
     if (!this.moving) {
       if (p >= START_FRAC) {
         this.moving = true
         this.startT = t
         this.peakP = p
+        this.formSamples = 0
+        this.goodFormSamples = 0
       }
       return null
     }
 
+    if (raw.formGood !== undefined) {
+      this.formSamples++
+      if (raw.formGood) this.goodFormSamples++
+    }
     if (p > this.peakP) this.peakP = p
     if (t - this.startT > MAX_REP_MS) {
       this.moving = false
@@ -218,6 +242,8 @@ export class RepTracker {
 
     const romFactor = Math.min(1, this.peakP / 0.9)
     const tempoFactor = flags.includes('fast') ? Math.min(1, durationMs / (FAST_FRAC * this.profile.repMs)) : 1
+    const formRatio = this.formSamples ? this.goodFormSamples / this.formSamples : undefined
+    const formFactor = formRatio === undefined ? 1 : 0.6 + 0.4 * formRatio
     this.count++
 
     return {
@@ -228,8 +254,9 @@ export class RepTracker {
       romPct: this.peakP * 100,
       peakAngle: this.peakP * this.profile.rom,
       flags,
-      score: Math.round(100 * romFactor * tempoFactor),
+      score: Math.round(100 * romFactor * tempoFactor * formFactor),
       cue: describe(flags),
+      formPct: formRatio === undefined ? undefined : Math.round(formRatio * 100),
     }
   }
 }

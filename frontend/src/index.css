@@ -84,7 +84,7 @@ body {
   grid-area: pose;
 }
 
-.pose-details summary {
+.pose-details summary, .set-result summary {
   font-weight: bold;
   cursor: pointer;
 }
@@ -117,7 +117,7 @@ body {
   margin-inline: auto;
 }
 
-.workout-setup h1 {
+.workout-setup h1, .workout-results h1 {
   margin: 0 0 8px;
   font-size: 20px;
 }
@@ -173,6 +173,83 @@ body {
   margin-top: 4px;
 }
 
+.workout-overview [aria-current="step"] {
+  font-weight: bold;
+}
+
+.set-progress progress {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.set-progress p {
+  margin: 6px 0 0;
+}
+
+.workout-results {
+  display: grid;
+  gap: 8px;
+  max-width: 640px;
+  margin-inline: auto;
+}
+
+.workout-results h1, .rep-replay h2 {
+  margin: 0;
+}
+
+.rep-results {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rep-results li {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  padding-block: 8px;
+  border-top: 1px solid #ddd;
+}
+
+.rep-replay {
+  max-width: min(740px, calc(100% - 44px));
+  max-height: calc(100% - 44px);
+  border: 1px solid #aaa;
+  padding: 12px;
+}
+
+.rep-replay::backdrop {
+  background: #0006;
+}
+
+.replay-views {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.replay-views h3 {
+  margin: 8px 0 4px;
+  font-size: 14px;
+}
+
+.rep-video, .rep-skeleton {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+}
+
+.rep-video {
+  background: #111;
+  transform: scaleX(-1);
+}
+
+.rep-skeleton {
+  background: #f5f5f5;
+}
+
 @media (max-width: 640px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
@@ -183,6 +260,10 @@ body {
 }
 
 @media (max-width: 440px) {
+  .replay-views {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .workout-step {
     grid-template-columns: minmax(0, 1fr) auto;
   }
