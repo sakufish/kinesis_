@@ -4,11 +4,12 @@ import { angleJoints, createPoseDetector, drawPose, drawSkeletonPreview, getMirr
 import {useSensors} from './hooks/use_sensor'
 import SensorPanel from './components/sensor_panel'
 import ExercisePanel from './components/exercise_panel'
+import WorkoutSetup, { WorkoutOverview, type WorkoutStep } from './components/workout_setup'
 
 type RecordedFrame = { elapsed: number; points: PosePoints }
 type Recording = { startedAt: number; frames: RecordedFrame[] }
 
-function App() {
+function WorkoutView({ steps, onEdit }: { steps: WorkoutStep[]; onEdit: () => void }) {
   const sensors = useSensors()
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -180,43 +181,62 @@ function App() {
 
   return (
     <main className="layout">
-      <div className="camera">
-        <video ref={videoRef} aria-label="Live webcam" autoPlay muted playsInline />
-        <canvas ref={canvasRef} className="pose-overlay" aria-hidden="true" />
-      </div>
+      <section className="panel camera-panel" aria-labelledby="camera-heading">
+        <h2 id="camera-heading">Webcam</h2>
+        <div className="camera">
+          <video ref={videoRef} aria-label="Live webcam" autoPlay muted playsInline />
+          <canvas ref={canvasRef} className="pose-overlay" aria-hidden="true" />
+        </div>
+      </section>
 
-      <aside className="panels">
-        <section className="panel" aria-labelledby="angle-heading">
-          <h2 id="angle-heading">Angles</h2>
-          <dl>
-            {angleJoints.map(({ name }, index) => (
-              <div key={name}>
-                <dt>{name}</dt>
-                <dd>
-                  <output aria-live="off" ref={(element) => { readouts.current[index] = element }}>-</output>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-
-        <section className="panel" aria-labelledby="skeleton-heading">
-          <h2 id="skeleton-heading">Skeleton</h2>
-          <canvas ref={skeletonRef} className="skeleton" width="360" height="280" role="img" aria-label="Pose skeleton" />
-          <div className="replay-controls">
-            <button type="button" onClick={toggleRecording} disabled={mode === 'playing'}>
-              {mode === 'recording' ? 'Stop recording' : 'Record'}
-            </button>
-            <button type="button" onClick={togglePlayback} disabled={mode === 'recording' || clip.length === 0}>
-              {mode === 'playing' ? 'Stop playback' : 'Play'}
-            </button>
-          </div>
-        </section>
+      <div className="workout-controls">
+        <WorkoutOverview steps={steps} onEdit={onEdit} />
         <SensorPanel sensors={sensors} />
         <ExercisePanel sensors={sensors} />
-      </aside>
+      </div>
+
+      <details className="panel pose-details">
+        <summary>Pose details and replay</summary>
+        <div className="pose-details-content">
+          <section aria-labelledby="angle-heading">
+            <h2 id="angle-heading">Angles</h2>
+            <dl>
+              {angleJoints.map(({ name }, index) => (
+                <div key={name}>
+                  <dt>{name}</dt>
+                  <dd>
+                    <output aria-live="off" ref={(element) => { readouts.current[index] = element }}>-</output>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          <section aria-labelledby="skeleton-heading">
+            <h2 id="skeleton-heading">Skeleton</h2>
+            <canvas ref={skeletonRef} className="skeleton" width="360" height="280" role="img" aria-label="Pose skeleton" />
+            <div className="replay-controls">
+              <button type="button" onClick={toggleRecording} disabled={mode === 'playing'}>
+                {mode === 'recording' ? 'Stop recording' : 'Record'}
+              </button>
+              <button type="button" onClick={togglePlayback} disabled={mode === 'recording' || clip.length === 0}>
+                {mode === 'playing' ? 'Stop playback' : 'Play'}
+              </button>
+            </div>
+          </section>
+        </div>
+      </details>
     </main>
   )
+}
+
+function App() {
+  const [steps, setSteps] = useState<WorkoutStep[]>([])
+  const [showWorkout, setShowWorkout] = useState(false)
+
+  return showWorkout
+    ? <WorkoutView steps={steps} onEdit={() => setShowWorkout(false)} />
+    : <WorkoutSetup steps={steps} setSteps={setSteps} onContinue={() => setShowWorkout(true)} />
 }
 
 export default App

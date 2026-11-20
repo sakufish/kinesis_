@@ -5,15 +5,25 @@ body {
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 240px;
+  grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
+  grid-template-areas: "camera controls" "pose controls";
+  grid-template-rows: auto 1fr;
   align-items: start;
   gap: 8px;
+  max-width: 800px;
+  margin-inline: auto;
+}
+
+.camera-panel {
+  grid-area: camera;
+  width: 100%;
+  max-width: 400px;
+  box-sizing: border-box;
 }
 
 .camera {
   position: relative;
-  height: calc(100dvh - 16px);
-  min-height: 240px;
+  aspect-ratio: 4 / 3;
   background: #111;
 }
 
@@ -33,12 +43,17 @@ body {
   transform: scaleX(-1);
 }
 
-.panels {
+.workout-controls {
+  grid-area: controls;
+}
+
+.workout-controls, .workout-builder {
   display: grid;
   gap: 8px;
 }
 
 .panel {
+  min-width: 0;
   border: 1px solid #aaa;
   padding: 8px;
 }
@@ -65,26 +80,114 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.pose-details {
+  grid-area: pose;
+}
+
+.pose-details summary {
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.pose-details-content {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+}
+
 .skeleton {
   display: block;
   width: 100%;
+  max-width: 240px;
   height: auto;
 }
 
-.replay-controls {
+.replay-controls, .workout-bank, .workout-step-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.replay-controls {
   margin-top: 8px;
+}
+
+.workout-setup {
+  max-width: 560px;
+  margin-inline: auto;
+}
+
+.workout-setup h1 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+
+.workout-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workout-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding-block: 8px;
+}
+
+.workout-step + .workout-step {
+  border-top: 1px solid #ddd;
+}
+
+.workout-step-name {
+  font-weight: bold;
+}
+
+.workout-amount, .workout-overview-header {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.workout-amount input {
+  width: 58px;
+}
+
+.workout-empty {
+  margin: 0;
+  color: #555;
+}
+
+.workout-overview-header {
+  justify-content: space-between;
+}
+
+.workout-overview ol {
+  margin: 0;
+  padding-left: 22px;
+  overflow-wrap: anywhere;
+}
+
+.workout-overview li + li {
+  margin-top: 4px;
 }
 
 @media (max-width: 640px) {
   .layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "camera" "controls" "pose";
+    grid-template-rows: none;
+    max-width: 400px;
+  }
+}
+
+@media (max-width: 440px) {
+  .workout-step {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .camera {
-    height: auto;
-    min-height: 0;
-    aspect-ratio: 4 / 3;
+  .workout-step-actions {
+    grid-column: 1 / -1;
   }
 }
