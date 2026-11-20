@@ -27,6 +27,16 @@ export default function WorkoutCamera({ onFrame, onStream }: Props) {
     let cancelled = false
     let ready = false
 
+    const disposeDetector = () => {
+      const current = detector
+      detector = undefined
+      try {
+        current?.dispose()
+      } catch (error) {
+        console.warn('Could not release the MoveNet detector.', error)
+      }
+    }
+
     const fail = () => {
       if (cancelled) return
       stream?.getTracks().forEach((track) => track.stop())
@@ -51,11 +61,11 @@ export default function WorkoutCamera({ onFrame, onStream }: Props) {
         track.addEventListener('ended', fail)
         video.srcObject = stream
         const poseDetector = await createPoseDetector()
+        detector = poseDetector
         if (cancelled) {
-          poseDetector.dispose()
+          disposeDetector()
           return
         }
-        detector = poseDetector
 
         const drawFrame = async (t: number) => {
           frameId = undefined
@@ -87,7 +97,7 @@ export default function WorkoutCamera({ onFrame, onStream }: Props) {
             fail()
           } finally {
             estimating = false
-            if (cancelled) poseDetector.dispose()
+            if (cancelled) disposeDetector()
           }
         }
 
@@ -103,7 +113,7 @@ export default function WorkoutCamera({ onFrame, onStream }: Props) {
     return () => {
       cancelled = true
       if (frameId !== undefined) video.cancelVideoFrameCallback(frameId)
-      if (!estimating) detector?.dispose()
+      if (!estimating) disposeDetector()
       stream?.getTracks().forEach((track) => {
         track.removeEventListener('ended', fail)
         track.stop()

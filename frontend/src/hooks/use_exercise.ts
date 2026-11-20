@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Sensors } from './use_sensor'
-import { buildProfile, type ExerciseConfig, type Profile, type Sample } from '../exercise/engine'
-import { formInRange, measurePose, PairedRepTracker, type Arm, type PoseFrame, type ScoredRep, type SetResult, type Source } from '../exercise/workout'
+import { analyzeCalibration, calibrateRest, median, profileFromCycles, type ExerciseConfig, type Profile, type Sample } from '../exercise/engine'
+import { cameraFormIssues, matchCalibration, measurePose, PairedRepTracker, type Arm, type CameraForm, type CameraSample,
+  type LiveIssue, type PoseFrame, type ScoredRep, type SetResult, type Source } from '../exercise/workout'
 import { startSetRecording } from '../exercise/recording'
 
 export type SubscribePose = (listener: (frame: PoseFrame) => void) => () => void
-type Phase = 'idle' | 'hold' | 'practice' | 'ready' | 'tracking' | 'interrupted' | 'finishing'
-type Calibration = { sensor: Profile; camera: Profile; formBaseline: number }
+type Phase = 'waiting' | 'prepare' | 'hold' | 'practice' | 'ready' | 'tracking' | 'retry' | 'interrupted' | 'finishing'
+type Calibration = { sensor: Profile; camera: Profile; form: CameraForm }
 type Props = {
   sensors: Sensors
   subscribePose: SubscribePose
@@ -18,64 +19,75 @@ type Props = {
   onComplete: (result: SetResult) => void
 }
 
-const REST_MS = 3000
-const samplesBySource = (): Record<Source, Sample[]> => ({ sensor: [], camera: [] })
+const phaseSeconds: Partial<Record<Phase, number>> = { prepare: 3, hold: 3, practice: 30, ready: 3 }
+const PRACTICE_TARGET = 3
+const emptySamples = (): Record<Source, Sample[]> => ({ sensor: [], camera: [] })
 
 export function useExercise({ sensors, subscribePose, stream, exercise, arm, stepId, target, onComplete }: Props) {
   const { status, subscribeMotion } = sensors
-  const [phase, setPhase] = useState<Phase>('idle')
-  const [message, setMessage] = useState('')
+  const inputsReady = status === 'connected' && stream !== null
+  const [phase, setPhase] = useState<Phase>('waiting')
+  const [secondsLeft, setSecondsLeft] = useState(0)
+  const [practiceReps, setPracticeReps] = useState(0)
+  const [problem, setProblem] = useState('')
   const [reps, setReps] = useState<ScoredRep[]>([])
   const [counts, setCounts] = useState({ sensor: 0, camera: 0 })
-  const phaseRef = useRef<Phase>('idle')
-  const mounted = useRef(false)
-  const timer = useRef<number | undefined>(undefined)
+  const [liveIssue, setLiveIssue] = useState<LiveIssue | null>(null)
+  const phaseRef = useRef<Phase>('waiting')
   const phaseStartedAt = useRef(0)
-  const rest = useRef(samplesBySource())
-  const practice = useRef(samplesBySource())
-  const restForm = useRef<number[]>([])
+  const mounted = useRef(false)
+  const rest = useRef(emptySamples())
+  const restPose = useRef<CameraSample[]>([])
+  const restAngles = useRef<Record<Source, number> | null>(null)
+  const practice = useRef(emptySamples())
   const lastSensorAngle = useRef<number | undefined>(undefined)
   const calibration = useRef<Calibration | null>(null)
   const tracker = useRef<PairedRepTracker | null>(null)
   const recording = useRef<ReturnType<typeof startSetRecording> | null>(null)
   const scored = useRef<ScoredRep[]>([])
+  const cue = useRef<{ candidate: LiveIssue | null; since: number; shown: LiveIssue | null }>({ candidate: null, since: 0, shown: null })
 
   const go = useCallback((next: Phase) => {
     phaseRef.current = next
     phaseStartedAt.current = performance.now()
+    setSecondsLeft(phaseSeconds[next] ?? 0)
     setPhase(next)
   }, [])
 
   const finish = useCallback(async () => {
     if (phaseRef.current === 'finishing') return
-    window.clearTimeout(timer.current)
     go('finishing')
     const capture = recording.current
     recording.current = null
     const completedReps = scored.current
-    const clip = capture ? await capture.stop() : null
+    // Leave the final rep and its coaching visible before advancing.
+    const hold = completedReps.length >= target ? new Promise<void>((resolve) => window.setTimeout(resolve, 2200)) : undefined
+    const [clip] = await Promise.all([capture?.stop() ?? null, hold])
     if (mounted.current) {
       onComplete({ stepId, exerciseId: exercise.id, name: exercise.name, target, reps: completedReps, recording: clip })
     }
   }, [exercise, go, onComplete, stepId, target])
 
-  const receive = useCallback((source: Source, sample: Sample, formAngle?: number) => {
+  const receive = useCallback((source: Source, sample: Sample) => {
     if (sample.t < phaseStartedAt.current) return
-    const current = phaseRef.current
-    if (current === 'hold') {
-      rest.current[source].push(sample)
-      if (formAngle !== undefined) restForm.current.push(formAngle)
-    } else if (current === 'practice') {
-      practice.current[source].push(sample)
-    } else if (current === 'tracking' && tracker.current && calibration.current) {
-      if (formAngle !== undefined) sample.formGood = formInRange(formAngle, calibration.current.formBaseline)
-      const before = tracker.current.counts[source]
-      const rep = tracker.current.push(source, sample)
-      if (tracker.current.counts[source] !== before) setCounts({ ...tracker.current.counts })
-      if (!rep) return
-      scored.current.push(rep)
-      setReps([...scored.current])
-      if (scored.current.length >= target) void finish()
+    switch (phaseRef.current) {
+      case 'hold':
+        rest.current[source].push(sample)
+        break
+      case 'practice':
+        practice.current[source].push(sample)
+        break
+      case 'tracking': {
+        if (!tracker.current) return
+        const before = tracker.current.counts[source]
+        const rep = tracker.current.push(source, sample)
+        if (tracker.current.counts[source] !== before) setCounts({ ...tracker.current.counts })
+        if (!rep) return
+        scored.current.push(rep)
+        setReps([...scored.current])
+        if (scored.current.length >= target) void finish()
+        break
+      }
     }
   }, [finish, target])
 
@@ -88,96 +100,128 @@ export function useExercise({ sensors, subscribePose, stream, exercise, arm, ste
   }), [exercise.axis, receive, subscribeMotion])
 
   useEffect(() => subscribePose((frame) => {
-    if (phaseRef.current === 'tracking') recording.current?.addFrame(frame)
+    if (frame.t < phaseStartedAt.current) return
     const sample = measurePose(frame, exercise.id, arm)
-    if (sample) receive('camera', sample, sample.formAngle)
+    if (phaseRef.current === 'hold' && sample) restPose.current.push(sample)
+    if (phaseRef.current === 'tracking' && calibration.current) {
+      recording.current?.addFrame(frame)
+      const issues = sample ? cameraFormIssues(sample, calibration.current.form, exercise.id) : []
+      const issue = sample ? issues[0] ?? null : 'out-of-frame'
+      if (issue !== cue.current.candidate) {
+        cue.current.candidate = issue
+        cue.current.since = frame.t
+      } else if (issue !== cue.current.shown && frame.t - cue.current.since >= 450) {
+        cue.current.shown = issue
+        setLiveIssue(issue)
+      }
+      if (sample) sample.formIssues = issues
+    }
+    if (sample) receive('camera', sample)
   }), [arm, exercise.id, receive, subscribePose])
 
+  const calibrate = useCallback(() => {
+    if (!inputsReady) return
+    void recording.current?.stop()
+    recording.current = null
+    rest.current = emptySamples()
+    restPose.current = []
+    restAngles.current = null
+    practice.current = emptySamples()
+    lastSensorAngle.current = undefined
+    calibration.current = null
+    scored.current = []
+    cue.current = { candidate: null, since: 0, shown: null }
+    setReps([])
+    setCounts({ sensor: 0, camera: 0 })
+    setPracticeReps(0)
+    setProblem('')
+    setLiveIssue(null)
+    go('prepare')
+  }, [go, inputsReady])
+
   useEffect(() => {
-    if (status === 'connected' && stream) return
-    const missing = status === 'connected' ? 'Webcam lost.' : 'Wrist sensor disconnected.'
     const current = phaseRef.current
-    if (current === 'hold' || current === 'practice' || current === 'ready') {
-      window.clearTimeout(timer.current)
-      calibration.current = null
-      go('idle')
-      setMessage(`${missing} Reconnect and calibrate again.`)
+    if (inputsReady) {
+      if (current === 'waiting') calibrate()
+      return
+    }
+    const missing = status === 'connected' ? 'Webcam lost.' : 'Wrist sensor disconnected.'
+    if (current === 'prepare' || current === 'hold' || current === 'practice' || current === 'ready') {
+      go('retry')
+      setProblem(`${missing} Reconnect, then retry calibration.`)
     } else if (current === 'tracking') {
       void recording.current?.stop()
       go('interrupted')
-      setMessage(`${missing} Finish with the reps collected so far, or reconnect and restart this set.`)
+      setProblem(`${missing} Finish with the reps collected so far, or reconnect and restart this set.`)
     }
-  }, [go, status, stream])
+  }, [calibrate, go, inputsReady, status])
+
+  useEffect(() => {
+    const duration = phaseSeconds[phase]
+    if (!duration) return
+    const interval = window.setInterval(() => {
+      if (phase !== phaseRef.current) return
+      const left = Math.max(0, Math.ceil(duration - (performance.now() - phaseStartedAt.current) / 1000))
+      setSecondsLeft(left)
+
+      if (phase === 'practice' && restAngles.current) {
+        const angles = restAngles.current
+        const wrist = analyzeCalibration(angles.sensor, practice.current.sensor, exercise)
+        const pose = analyzeCalibration(angles.camera, practice.current.camera, exercise)
+        const matched = matchCalibration(wrist.ok ? wrist.cycles : [], pose.ok ? pose.cycles : [])
+        setPracticeReps(matched.sensor.length)
+        if (wrist.ok && pose.ok && matched.sensor.length >= PRACTICE_TARGET) {
+          const recent = restPose.current
+          calibration.current = {
+            sensor: profileFromCycles(angles.sensor, wrist.sign, matched.sensor),
+            camera: profileFromCycles(angles.camera, pose.sign, matched.camera),
+            form: {
+              upperArmTilt: median(recent.map((sample) => sample.upperArmTilt)),
+              torsoTilt: median(recent.map((sample) => sample.torsoTilt)),
+              elbowBend: median(recent.map((sample) => sample.elbowBend)),
+            },
+          }
+          go('ready')
+          return
+        }
+        if (!left) {
+          const advice = !wrist.ok ? `Wrist sensor: ${wrist.reason}` : !pose.ok ? `Camera: ${pose.reason}` : ''
+          setProblem(`Both inputs detected ${matched.sensor.length} of ${PRACTICE_TARGET} practice reps. ${advice || 'Use your sensor arm, return to the starting position after each rep, and pause briefly.'}`)
+          go('retry')
+        }
+        return
+      }
+      if (left) return
+
+      if (phase === 'prepare') {
+        go('hold')
+      } else if (phase === 'hold') {
+        const wrist = calibrateRest(rest.current.sensor)
+        const pose = calibrateRest(rest.current.camera, 14)
+        if (wrist.ok && pose.ok) {
+          restAngles.current = { sensor: wrist.angle, camera: pose.angle }
+          go('practice')
+        } else {
+          setProblem(!wrist.ok ? `Wrist sensor: ${wrist.reason}` : `Camera: ${pose.ok ? '' : pose.reason} ${exercise.cameraCue}`)
+          go('retry')
+        }
+      } else if (phase === 'ready' && calibration.current && stream && inputsReady) {
+        tracker.current = new PairedRepTracker(calibration.current.sensor, calibration.current.camera)
+        recording.current = startSetRecording(stream)
+        go('tracking')
+      }
+    }, 200)
+    return () => window.clearInterval(interval)
+  }, [exercise, go, inputsReady, phase, stream])
 
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
-      window.clearTimeout(timer.current)
       void recording.current?.stop()
       recording.current = null
     }
   }, [])
 
-  function calibrate() {
-    if (status !== 'connected' || !stream) return
-    window.clearTimeout(timer.current)
-    void recording.current?.stop()
-    recording.current = null
-    rest.current = samplesBySource()
-    practice.current = samplesBySource()
-    restForm.current = []
-    lastSensorAngle.current = undefined
-    calibration.current = null
-    scored.current = []
-    setReps([])
-    setCounts({ sensor: 0, camera: 0 })
-    setMessage('Hold your arm still in the starting position for 3 seconds.')
-    go('hold')
-    timer.current = window.setTimeout(() => {
-      setMessage(exercise.calibrationCue.replace('then press Done.', 'pause at the starting position, then press Done.'))
-      go('practice')
-    }, REST_MS)
-  }
-
-  function cancelCalibration() {
-    window.clearTimeout(timer.current)
-    calibration.current = null
-    setMessage('')
-    go('idle')
-  }
-
-  function finishCalibration() {
-    const sensor = buildProfile(rest.current.sensor, practice.current.sensor, exercise)
-    const camera = buildProfile(rest.current.camera, practice.current.camera, exercise, 14)
-    if (!sensor.ok || !camera.ok) {
-      const issues = []
-      if (!sensor.ok) issues.push(`Wrist sensor — ${sensor.reason}`)
-      if (!camera.ok) {
-        const reason = rest.current.camera.length < 5 || practice.current.camera.length < 10
-          ? 'Keep your sensor-side shoulder, elbow, wrist and hip visible throughout calibration.'
-          : camera.reason
-        issues.push(`MoveNet — ${reason}`)
-      }
-      setMessage(issues.join(' '))
-      go('idle')
-      return
-    }
-
-    const form = [...restForm.current].sort((a, b) => a - b)
-    calibration.current = { sensor: sensor.profile, camera: camera.profile, formBaseline: form[Math.floor(form.length / 2)] }
-    setMessage('Both inputs calibrated. Return to the starting position and press Start set.')
-    go('ready')
-  }
-
-  function start() {
-    const profiles = calibration.current
-    if (!profiles || !stream || status !== 'connected') return
-    tracker.current = new PairedRepTracker(profiles.sensor, profiles.camera)
-    recording.current = startSetRecording(stream)
-    setMessage('Reps count when both the wrist sensor and MoveNet detect the movement.')
-    go('tracking')
-  }
-
-  return { phase, message, reps, counts, calibrate, cancelCalibration, finishCalibration, start, finish }
+  return { phase, secondsLeft, practiceReps, practiceTarget: PRACTICE_TARGET, problem, reps, counts, liveIssue, inputsReady, calibrate, finish }
 }

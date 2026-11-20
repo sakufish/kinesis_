@@ -9,7 +9,8 @@ export const EXERCISES: ExerciseConfig[] = [
     axis: 'pitch',
     targetReps: 10,
     minRomDeg: 15,
-    calibrationCue: 'Raise your arm in a smooth arc, then lower it. Do 3 slow, comfortable reps, then press Done.',
+    cameraCue: 'Face the camera with your shoulder, elbow, wrist and hip in view.',
+    calibrationCue: 'Raise your arm in a smooth arc. Lower it to the starting position and pause briefly after each rep.',
   },
   {
     id: 'bicep-curl',
@@ -17,6 +18,7 @@ export const EXERCISES: ExerciseConfig[] = [
     axis: 'roll',
     targetReps: 10,
     minRomDeg: 15,
-    calibrationCue: 'Curl up and lower slowly. Do 3 comfortable reps, then press Done.',
+    cameraCue: 'Turn sideways with the sensor arm facing the camera. Keep your shoulder, elbow, wrist and hip in view.',
+    calibrationCue: 'Curl up smoothly. Lower your arm to the starting position and pause briefly after each rep.',
   },
 ]

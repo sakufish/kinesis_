@@ -1,7 +1,9 @@
+export type FormIssue = 'elbow-drift' | 'torso-lean' | 'elbow-bend'
+
 export interface Sample {
   t: number
   angle: number
-  formGood?: boolean
+  formIssues?: readonly FormIssue[]
 }
 
 export interface ExerciseConfig {
@@ -10,6 +12,7 @@ export interface ExerciseConfig {
   axis: 'pitch' | 'roll'
   targetReps: number
   minRomDeg: number
+  cameraCue: string
   calibrationCue: string
 }
 
@@ -21,8 +24,9 @@ export interface Profile {
   reps: number
 }
 
-export type CalibrationResult =
-  | { ok: true; profile: Profile }
+export type CalibrationCycle = { startT: number; endT: number; peak: number }
+type CalibrationResult =
+  | { ok: true; sign: Profile['sign']; cycles: CalibrationCycle[] }
   | { ok: false; reason: string }
 
 export type RepFlag = 'shallow' | 'fast' | 'slow'
@@ -36,8 +40,8 @@ export interface Rep {
   peakAngle: number
   flags: RepFlag[]
   score: number
-  cue: string
   formPct?: number
+  formIssues: FormIssue[]
 }
 
 // ---- Tunable settings ----
@@ -45,15 +49,16 @@ const SMOOTH_MS = 300        // moving-average window for the angle
 const START_FRAC = 0.25      // a rep starts when progress passes 25% of the range
 const END_FRAC = 0.15        // ...and ends when it falls back under 15%
 const MIN_PEAK_FRAC = 0.5    // movements that never reach 50% of the range are ignored as wiggles
-const SHALLOW_FRAC = 0.8     // under 80% of the range = "shallow"
-const FAST_FRAC = 0.6        // faster than 60% of the usual rep time = "fast"
-const SLOW_FACTOR = 2        // slower than 2x the usual rep time = "slow"
+const SHALLOW_FRAC = 0.9
+const FULL_SCORE_FRAC = 0.95
+const FAST_FRAC = 0.7
+const SLOW_FACTOR = 1.75
 const MAX_REP_MS = 20000     // give up on a rep that never finishes
 const REST_WOBBLE_DEG = 8    // max movement allowed while holding still
 const PEAK_WINDOW_MS = 600   // a peak must be the highest point within +-0.6 s
 const MIN_PEAK_GAP_MS = 800
 
-function median(values: number[]): number {
+export function median(values: number[]): number {
   const s = [...values].sort((a, b) => a - b)
   const mid = Math.floor(s.length / 2)
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2
@@ -76,20 +81,21 @@ function smooth(samples: Sample[], windowMs: number): Sample[] {
 
 const fail = (reason: string): CalibrationResult => ({ ok: false, reason })
 
-export function buildProfile(
-  restSamples: Sample[],
+export function calibrateRest(samples: Sample[], restWobbleDeg = REST_WOBBLE_DEG) {
+  if (samples.length < 5) return { ok: false as const, reason: 'Too few readings while holding still.' }
+  const angles = samples.map((sample) => sample.angle)
+  if (Math.max(...angles) - Math.min(...angles) > restWobbleDeg) {
+    return { ok: false as const, reason: 'The starting position moved. Hold still until the practice reps begin.' }
+  }
+  return { ok: true as const, angle: median(angles) }
+}
+
+export function analyzeCalibration(
+  rest: number,
   repSamples: Sample[],
   cfg: ExerciseConfig,
-  restWobbleDeg = REST_WOBBLE_DEG,
 ): CalibrationResult {
-  if (restSamples.length < 5) return fail('No sensor data while holding still. Is the sensor connected?')
   if (repSamples.length < 10) return fail('Not enough movement data. Try the calibration again.')
-
-  const restAngles = restSamples.map((s) => s.angle)
-  const rest = median(restAngles)
-  if (Math.max(...restAngles) - Math.min(...restAngles) > restWobbleDeg) {
-    return fail('The starting position moved during calibration. Hold still and try again.')
-  }
 
   const s = smooth(repSamples, SMOOTH_MS)
 
@@ -130,8 +136,7 @@ export function buildProfile(
   }
   peaks = merged
 
-  const peakValues: number[] = []
-  const durations: number[] = []
+  const cycles: CalibrationCycle[] = []
   for (const i of peaks) {
     const peakV = v[i].v
     let a = i
@@ -139,33 +144,26 @@ export function buildProfile(
     let b = i
     while (b < v.length - 1 && v[b].v >= END_FRAC * peakV) b++
     if (v[a].v >= START_FRAC * peakV || v[b].v >= END_FRAC * peakV) continue
-    peakValues.push(peakV)
-    durations.push(v[b].t - v[a].t)
+    const cycle = { startT: v[a].t, endT: v[b].t, peak: peakV }
+    const previous = cycles.at(-1)
+    if (previous && cycle.startT < previous.endT) {
+      if (cycle.peak > previous.peak) cycles[cycles.length - 1] = cycle
+    } else {
+      cycles.push(cycle)
+    }
   }
 
-  if (peakValues.length < 2) {
-    return fail('Could not find at least 2 clear reps. Do 3 smooth reps with a pause between them.')
-  }
-
-  return {
-    ok: true,
-    profile: {
-      rest,
-      sign,
-      rom: median(peakValues),
-      repMs: median(durations),
-      reps: peakValues.length,
-    },
-  }
+  return { ok: true, sign, cycles }
 }
 
-function describe(flags: RepFlag[]): string {
-  if (flags.length === 0) return 'Good rep'
-  const parts: string[] = []
-  if (flags.includes('fast')) parts.push('Slow down')
-  if (flags.includes('shallow')) parts.push(flags.includes('fast') ? 'go a little further' : 'Go a little further')
-  if (flags.includes('slow') && parts.length === 0) parts.push('Good, try to keep a steady pace')
-  return parts.join(' and ')
+export function profileFromCycles(rest: number, sign: Profile['sign'], cycles: CalibrationCycle[]): Profile {
+  return {
+    rest,
+    sign,
+    rom: median(cycles.map((cycle) => cycle.peak)),
+    repMs: median(cycles.map((cycle) => cycle.endT - cycle.startT)),
+    reps: cycles.length,
+  }
 }
 
 export class RepTracker {
@@ -179,6 +177,7 @@ export class RepTracker {
   private count = 0
   private formSamples = 0
   private goodFormSamples = 0
+  private formIssueCounts = new Map<FormIssue, number>()
   private needsRest = false
 
   constructor(profile: Profile) {
@@ -213,13 +212,15 @@ export class RepTracker {
         this.peakP = p
         this.formSamples = 0
         this.goodFormSamples = 0
+        this.formIssueCounts.clear()
       }
       return null
     }
 
-    if (raw.formGood !== undefined) {
+    if (raw.formIssues) {
       this.formSamples++
-      if (raw.formGood) this.goodFormSamples++
+      if (raw.formIssues.length === 0) this.goodFormSamples++
+      for (const issue of raw.formIssues) this.formIssueCounts.set(issue, (this.formIssueCounts.get(issue) ?? 0) + 1)
     }
     if (p > this.peakP) this.peakP = p
     if (t - this.startT > MAX_REP_MS) {
@@ -240,10 +241,16 @@ export class RepTracker {
     if (durationMs < FAST_FRAC * this.profile.repMs) flags.push('fast')
     if (durationMs > SLOW_FACTOR * this.profile.repMs) flags.push('slow')
 
-    const romFactor = Math.min(1, this.peakP / 0.9)
-    const tempoFactor = flags.includes('fast') ? Math.min(1, durationMs / (FAST_FRAC * this.profile.repMs)) : 1
+    const romFactor = Math.min(1, this.peakP / FULL_SCORE_FRAC)
+    const fastest = FAST_FRAC * this.profile.repMs
+    const slowest = SLOW_FACTOR * this.profile.repMs
+    const tempoFactor = Math.min(1, durationMs / fastest, Math.max(0.88, slowest / durationMs))
     const formRatio = this.formSamples ? this.goodFormSamples / this.formSamples : undefined
-    const formFactor = formRatio === undefined ? 1 : 0.6 + 0.4 * formRatio
+    const formFactor = formRatio === undefined ? 1 : 0.52 + 0.48 * formRatio
+    const formIssues = [...this.formIssueCounts]
+      .filter(([, count]) => count >= Math.max(2, this.formSamples * 0.12))
+      .sort((a, b) => b[1] - a[1])
+      .map(([issue]) => issue)
     this.count++
 
     return {
@@ -255,8 +262,8 @@ export class RepTracker {
       peakAngle: this.peakP * this.profile.rom,
       flags,
       score: Math.round(100 * romFactor * tempoFactor * formFactor),
-      cue: describe(flags),
       formPct: formRatio === undefined ? undefined : Math.round(formRatio * 100),
+      formIssues,
     }
   }
 }

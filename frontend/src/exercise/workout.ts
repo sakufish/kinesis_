@@ -1,12 +1,14 @@
 import type { PosePoints } from '../pose'
-import { RepTracker, type Profile, type Rep, type Sample } from './engine'
+import { RepTracker, type CalibrationCycle, type FormIssue, type Profile, type Rep, type Sample } from './engine'
 
 export type Arm = 'left' | 'right'
 export type Source = 'sensor' | 'camera'
 export type StepType = { kind: 'exercise'; exerciseId: string } | { kind: 'rest' }
 export type WorkoutStep = StepType & { id: number; amount: string }
 export type PoseFrame = { t: number; points: PosePoints }
-export type CameraSample = Sample & { formAngle: number }
+export type CameraForm = { upperArmTilt: number; torsoTilt: number; elbowBend: number }
+export type CameraSample = Sample & CameraForm
+export type LiveIssue = FormIssue | 'out-of-frame'
 
 export type ScoredRep = {
   sensor: Rep
@@ -27,6 +29,7 @@ export type SetResult = {
 }
 
 const joints = { left: [5, 7, 9, 11], right: [6, 8, 10, 12] } as const
+const angleDifference = (angle: number, reference: number) => Math.abs((((angle - reference) % 360 + 540) % 360) - 180)
 
 export function measurePose({ t, points }: PoseFrame, exerciseId: string, arm: Arm): CameraSample | null {
   const [shoulder, elbow, wrist, hip] = joints[arm].map((index) => points[index])
@@ -38,21 +41,49 @@ export function measurePose({ t, points }: PoseFrame, exerciseId: string, arm: A
   const reach = { x: wrist.x - shoulder.x, y: wrist.y - shoulder.y }
   const degrees = 180 / Math.PI
   const direction = ({ x, y }: { x: number; y: number }) => Math.atan2(x, y) * degrees
-  const distance = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180)
+  if ([trunk, upper, forearm].some(({ x, y }) => Math.hypot(x, y) < 1)) return null
+  if (exerciseId !== 'bicep-curl' && Math.hypot(reach.x, reach.y) < 1) return null
 
-  if (Math.hypot(trunk.x, trunk.y) < 1 || Math.hypot(upper.x, upper.y) < 1) return null
-  if (exerciseId === 'bicep-curl') {
-    if (Math.hypot(forearm.x, forearm.y) < 1) return null
-    return { t, angle: distance(direction(upper), direction(forearm)), formAngle: direction(upper) - direction(trunk) }
-  }
-
-  if (Math.hypot(reach.x, reach.y) < 1) return null
-  return { t, angle: Math.abs(direction(reach)), formAngle: direction(trunk) }
+  const torsoTilt = direction(trunk)
+  const upperArmTilt = direction(upper) - torsoTilt
+  const elbowBend = angleDifference(direction(upper), direction(forearm))
+  return { t, angle: exerciseId === 'bicep-curl' ? elbowBend : Math.abs(direction(reach)), upperArmTilt, torsoTilt, elbowBend }
 }
 
-export function formInRange(angle: number, baseline: number) {
-  // Both readings use the same image projection and the same arm throughout the set.
-  return Math.abs(((angle - baseline) % 360 + 540) % 360 - 180) <= 20
+export function cameraFormIssues(sample: CameraSample, baseline: CameraForm, exerciseId: string): FormIssue[] {
+  const issues: FormIssue[] = []
+  if (angleDifference(sample.torsoTilt, baseline.torsoTilt) > 16) issues.push('torso-lean')
+  if (exerciseId === 'bicep-curl') {
+    if (angleDifference(sample.upperArmTilt, baseline.upperArmTilt) > 17) issues.push('elbow-drift')
+  } else if (sample.elbowBend > Math.max(26, baseline.elbowBend + 15)) {
+    issues.push('elbow-bend')
+  }
+  return issues
+}
+
+type RepWindow = { startT: number; endT: number }
+
+function compareWindows(wrist: RepWindow, pose: RepWindow) {
+  const overlap = Math.min(wrist.endT, pose.endT) - Math.max(wrist.startT, pose.startT)
+  const shorter = Math.min(wrist.endT - wrist.startT, pose.endT - pose.startT)
+  if (overlap > 0 && overlap >= shorter * 0.35) return 0
+  return wrist.endT <= pose.endT ? -1 : 1
+}
+
+export function matchCalibration(wrist: CalibrationCycle[], pose: CalibrationCycle[]) {
+  const matched = { sensor: [] as CalibrationCycle[], camera: [] as CalibrationCycle[] }
+  let s = 0
+  let c = 0
+  while (s < wrist.length && c < pose.length) {
+    const order = compareWindows(wrist[s], pose[c])
+    if (order === 0) {
+      matched.sensor.push(wrist[s])
+      matched.camera.push(pose[c])
+    }
+    if (order <= 0) s++
+    if (order >= 0) c++
+  }
+  return matched
 }
 
 export class PairedRepTracker {
@@ -78,9 +109,8 @@ export class PairedRepTracker {
     while (sensor.length && camera.length) {
       const wrist = sensor[0]
       const pose = camera[0]
-      const overlap = Math.min(wrist.endT, pose.endT) - Math.max(wrist.startT, pose.startT)
-      const shorter = Math.min(wrist.endT - wrist.startT, pose.endT - pose.startT)
-      if (overlap > 0 && overlap >= shorter * 0.35) {
+      const order = compareWindows(wrist, pose)
+      if (order === 0) {
         sensor.shift()
         camera.shift()
         return {
@@ -91,7 +121,7 @@ export class PairedRepTracker {
           endT: Math.max(wrist.endT, pose.endT),
         }
       }
-      if (wrist.endT <= pose.endT) sensor.shift()
+      if (order < 0) sensor.shift()
       else camera.shift()
     }
 
