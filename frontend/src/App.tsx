@@ -3,6 +3,7 @@ import type { PoseDetector } from '@tensorflow-models/pose-detection'
 import { angleJoints, createPoseDetector, drawPose, drawSkeletonPreview, getMirroredPose, type PosePoints } from './pose'
 import {useSensors} from './hooks/use_sensor'
 import SensorPanel from './components/sensor_panel'
+import ExercisePanel from './components/exercise_panel'
 
 type RecordedFrame = { elapsed: number; points: PosePoints }
 type Recording = { startedAt: number; frames: RecordedFrame[] }
@@ -212,6 +213,7 @@ function App() {
           </div>
         </section>
         <SensorPanel sensors={sensors} />
+        <ExercisePanel sensors={sensors} />
       </aside>
     </main>
   )
